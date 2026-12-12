@@ -689,6 +689,8 @@ label {
 }
 .exercise-foot {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 0 14px 14px;
 }
 .exercise-foot .btn {

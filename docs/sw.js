@@ -5,7 +5,7 @@
  * new files and the one after that runs them.
  */
 
-const CACHE = "gym-planner-v82";
+const CACHE = "gym-planner-v83";
 const SHELL = [
   "./",
   "index.html",

@@ -725,6 +725,26 @@ async function api(path, options = {}) {
         (rank.get(b.exercise_id) ?? Infinity),
     );
     result = sessionDetail(data, session.id);
+  } else if (match(/^\/sessions\/(\d+)\/items\/(\d+)$/) && method === "PUT") {
+    // Swap out: another exercise takes this one's place and targets, for
+    // this workout only (the plan stays as it is). Only before any set of it
+    // is logged.
+    const [, sessionId, exerciseId] = match(
+      /^\/sessions\/(\d+)\/items\/(\d+)$/,
+    ).map(Number);
+    const session = findSession(data, sessionId);
+    const to = Number(body.exercise_id);
+    if (!data.exercises.some((e) => e.id === to)) throw new Error("Exercise not found");
+    if (session.sets.some((set) => set.exercise_id === exerciseId))
+      throw new Error("Sets are already logged for it");
+    const items = sessionItems(data, session);
+    const item = items.find((it) => it.exercise_id === exerciseId);
+    if (!item) throw new Error("Exercise not in this workout");
+    if (to !== exerciseId && items.some((it) => it.exercise_id === to))
+      throw new Error("That exercise is already in this workout");
+    item.exercise_id = to;
+    session.items = items;
+    result = sessionDetail(data, session.id);
   } else if (
     match(/^\/sessions\/(\d+)\/items\/(\d+)$/) &&
     method === "DELETE"
@@ -1850,6 +1870,7 @@ function renderActiveSession() {
         </div>
         <div class="exercise-foot">
           <button class="btn small ghost" data-action="exercise-done" data-ex="${item.exercise_id}">Done</button>
+          ${sets.length ? "" : `<button class="btn small ghost" data-action="swap-exercise" data-ex="${item.exercise_id}">Swap out</button>`}
         </div>`}
       </article>`;
       })
@@ -2829,6 +2850,32 @@ const actions = {
     markExercise(el.dataset.ex, (f, id) => {
       f.done = [...without(f.done, id), id];
       f.open = without(f.open, id);
+    });
+  },
+
+  // Before its first set, an exercise can be swapped for another: the new
+  // one takes its place and targets in this workout.
+  "swap-exercise"(el) {
+    const from = Number(el.dataset.ex);
+    const name = state.session.items.find((it) => it.exercise_id === from)?.name;
+    openExercisePicker(async (exercise) => {
+      if (exercise.id === from) return closeSheet();
+      try {
+        state.session = await api(`/sessions/${state.session.id}/items/${from}`, {
+          method: "PUT",
+          body: { exercise_id: exercise.id },
+        });
+      } catch (err) {
+        return toast(err.message);
+      }
+      delete state.retype[from];
+      delete state.warmBox[from];
+      closeSheet();
+      markExercise(exercise.id, (f, id) => {
+        f.done = without(without(f.done, from), id);
+        f.open = without(without(f.open, from), id);
+      });
+      toast(`${name || "Exercise"} swapped for ${exercise.name}`);
     });
   },
 
