@@ -43,3 +43,16 @@ test("swap is refused once a set is logged, or for one already in the workout", 
   await call(app, "POST", `/sessions/${session.id}/sets`, { exercise_id: a, weight: 100, reps: 5, rpe: null, warmup: true });
   await assert.rejects(call(app, "PUT", `/sessions/${session.id}/items/${a}`, { exercise_id: c }), /already logged/);
 });
+
+test("swap takes changed targets when given", async () => {
+  const { app, session, a, b, c } = await workout();
+  const after = await call(app, "PUT", `/sessions/${session.id}/items/${a}`, {
+    exercise_id: c, target_sets: 4, target_reps: 8, target_rpe: null, rest_seconds: 120,
+  });
+  const first = after.items[0];
+  assert.deepEqual(
+    [first.exercise_id, first.target_sets, first.target_reps, first.target_rpe, first.rest_seconds],
+    [c, 4, 8, null, 120],
+  );
+  assert.equal(after.items[1].exercise_id, b);
+});

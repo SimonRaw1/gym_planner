@@ -25,6 +25,7 @@ const state = {
   draft: null, // plan being edited in the sheet
   pendingPlans: null, // parsed plans file waiting for Add new / Overwrite
   rest: null, // { until: epochMs, timer: intervalId }
+  swap: null, // a swap out waiting on its targets
   retype: {}, // exercise id -> a set just deleted, to log again as it was
   warmBox: {}, // exercise id -> the warm-up box as it was when a set was deleted
 };
@@ -726,9 +727,9 @@ async function api(path, options = {}) {
     );
     result = sessionDetail(data, session.id);
   } else if (match(/^\/sessions\/(\d+)\/items\/(\d+)$/) && method === "PUT") {
-    // Swap out: another exercise takes this one's place and targets, for
-    // this workout only (the plan stays as it is). Only before any set of it
-    // is logged.
+    // Swap out: another exercise takes this one's place, for this workout
+    // only (the plan stays as it is), with the targets given or else the old
+    // ones. Only before any set of it is logged.
     const [, sessionId, exerciseId] = match(
       /^\/sessions\/(\d+)\/items\/(\d+)$/,
     ).map(Number);
@@ -743,6 +744,9 @@ async function api(path, options = {}) {
     if (to !== exerciseId && items.some((it) => it.exercise_id === to))
       throw new Error("That exercise is already in this workout");
     item.exercise_id = to;
+    ["target_sets", "target_reps", "target_rpe", "rest_seconds"].forEach((key) => {
+      if (body[key] !== undefined) item[key] = body[key];
+    });
     session.items = items;
     result = sessionDetail(data, session.id);
   } else if (
@@ -2123,6 +2127,29 @@ function planCardHtml(p) {
         </div>`;
 }
 
+/** The Sets, Reps, RPE and Rest inputs for an exercise's targets, as in the
+ * plan editor; `attrs` marks each input (data-f names its field). */
+function targetFieldsHtml(it, attrs = "") {
+  return `<div class="row" style="margin-top:10px">
+        <div class="field"><label>Sets</label>
+          <input type="number" inputmode="numeric" min="1" ${attrs} data-f="target_sets" value="${it.target_sets}"></div>
+        <div class="field"><label>Reps</label>
+          <input type="number" inputmode="numeric" min="1" ${attrs} data-f="target_reps" value="${it.target_reps}"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div class="field"><label>RPE</label>
+          <input type="number" inputmode="decimal" step="0.5" min="1" max="10" ${attrs} data-f="target_rpe" value="${it.target_rpe ?? ""}"></div>
+        <div class="field"><label>Rest (s)</label>
+          <input type="number" inputmode="numeric" min="0" ${attrs} data-f="rest_seconds" value="${it.rest_seconds}"></div>
+      </div>`;
+}
+
+/** A typed target, read the way the plan editor reads it. */
+const readTarget = (field, value) =>
+  field === "target_rpe"
+    ? value === "" ? null : num(value)
+    : parseInt(value, 10) || (field === "rest_seconds" ? 0 : 1);
+
 function planEditorHtml() {
   const d = state.draft;
   const items = d.items
@@ -2134,18 +2161,7 @@ function planEditorHtml() {
         <strong class="grow">${esc(it.name)}</strong>
         <button class="btn small subtle" data-action="draft-remove" data-idx="${i}" aria-label="Remove">&times;</button>
       </div>
-      <div class="row" style="margin-top:10px">
-        <div class="field"><label>Sets</label>
-          <input type="number" inputmode="numeric" min="1" data-idx="${i}" data-f="target_sets" value="${it.target_sets}"></div>
-        <div class="field"><label>Reps</label>
-          <input type="number" inputmode="numeric" min="1" data-idx="${i}" data-f="target_reps" value="${it.target_reps}"></div>
-      </div>
-      <div class="row" style="margin-top:8px">
-        <div class="field"><label>RPE</label>
-          <input type="number" inputmode="decimal" step="0.5" min="1" max="10" data-idx="${i}" data-f="target_rpe" value="${it.target_rpe ?? ""}"></div>
-        <div class="field"><label>Rest (s)</label>
-          <input type="number" inputmode="numeric" min="0" data-idx="${i}" data-f="rest_seconds" value="${it.rest_seconds}"></div>
-      </div>
+      ${targetFieldsHtml(it, `data-idx="${i}"`)}
     </div>`,
     )
     .join("");
@@ -2310,13 +2326,7 @@ function syncDraftFromInputs() {
   $$("#sheet-body input[data-idx]").forEach((input) => {
     const item = d.items[Number(input.dataset.idx)];
     if (!item) return;
-    const field = input.dataset.f;
-    if (field === "target_rpe") {
-      item.target_rpe = input.value === "" ? null : num(input.value);
-    } else {
-      item[field] =
-        parseInt(input.value, 10) || (field === "rest_seconds" ? 0 : 1);
-    }
+    item[input.dataset.f] = readTarget(input.dataset.f, input.value);
   });
 }
 
@@ -2853,30 +2863,51 @@ const actions = {
     });
   },
 
-  // Before its first set, an exercise can be swapped for another: the new
-  // one takes its place and targets in this workout.
+  // Before its first set, an exercise can be swapped for another. After
+  // picking it, its targets are filled in from the old one's, ready to keep
+  // or change; then it takes the old one's place in this workout.
   "swap-exercise"(el) {
     const from = Number(el.dataset.ex);
-    const name = state.session.items.find((it) => it.exercise_id === from)?.name;
-    openExercisePicker(async (exercise) => {
+    const old = state.session.items.find((it) => it.exercise_id === from);
+    if (!old) return;
+    openExercisePicker((exercise) => {
       if (exercise.id === from) return closeSheet();
-      try {
-        state.session = await api(`/sessions/${state.session.id}/items/${from}`, {
-          method: "PUT",
-          body: { exercise_id: exercise.id },
-        });
-      } catch (err) {
-        return toast(err.message);
-      }
-      delete state.retype[from];
-      delete state.warmBox[from];
-      closeSheet();
-      markExercise(exercise.id, (f, id) => {
-        f.done = without(without(f.done, from), id);
-        f.open = without(without(f.open, from), id);
-      });
-      toast(`${name || "Exercise"} swapped for ${exercise.name}`);
+      state.swap = { from, to: exercise.id, oldName: old.name, newName: exercise.name };
+      openSheet(
+        `Swap for ${exercise.name}`,
+        `<div class="stack">
+          <p class="muted">Replacing ${esc(old.name)} in this workout. Keep its targets or change them.</p>
+          <div id="swap-targets">${targetFieldsHtml(old)}</div>
+        </div>`,
+        '<button class="btn good" data-action="swap-confirm">Swap</button>',
+      );
     });
+  },
+
+  async "swap-confirm"() {
+    const swap = state.swap;
+    if (!swap) return closeSheet();
+    const body = { exercise_id: swap.to };
+    $$("#swap-targets input[data-f]").forEach((input) => {
+      body[input.dataset.f] = readTarget(input.dataset.f, input.value);
+    });
+    try {
+      state.session = await api(`/sessions/${state.session.id}/items/${swap.from}`, {
+        method: "PUT",
+        body,
+      });
+    } catch (err) {
+      return toast(err.message);
+    }
+    state.swap = null;
+    delete state.retype[swap.from];
+    delete state.warmBox[swap.from];
+    closeSheet();
+    markExercise(swap.to, (f, id) => {
+      f.done = without(without(f.done, swap.from), id);
+      f.open = without(without(f.open, swap.from), id);
+    });
+    toast(`${swap.oldName} swapped for ${swap.newName}`);
   },
 
   "toggle-exercise"(el) {
