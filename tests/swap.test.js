@@ -56,3 +56,16 @@ test("swap takes changed targets when given", async () => {
   );
   assert.equal(after.items[1].exercise_id, b);
 });
+
+test("edit changes sets, reps and RPE in place and keeps rest", async () => {
+  const { app, session, a, b } = await workout();
+  const after = await call(app, "PUT", `/sessions/${session.id}/items/${a}`, {
+    exercise_id: a, target_sets: 5, target_reps: 3, target_rpe: 8.5,
+  });
+  const first = after.items[0];
+  assert.deepEqual(
+    [first.exercise_id, first.target_sets, first.target_reps, first.target_rpe, first.rest_seconds],
+    [a, 5, 3, 8.5, 180],
+  );
+  assert.equal(after.items[1].exercise_id, b);
+});

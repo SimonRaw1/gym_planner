@@ -1873,8 +1873,12 @@ function renderActiveSession() {
           </label>
         </div>
         <div class="exercise-foot">
-          <button class="btn small ghost" data-action="exercise-done" data-ex="${item.exercise_id}">Done</button>
-          ${sets.length ? "" : `<button class="btn small ghost" data-action="swap-exercise" data-ex="${item.exercise_id}">Swap out</button>`}
+          ${
+            sets.length
+              ? `<button class="btn small ghost" data-action="exercise-done" data-ex="${item.exercise_id}">Done</button>`
+              : `<button class="btn small ghost" data-action="swap-exercise" data-ex="${item.exercise_id}">Swap out</button>
+          <button class="btn small ghost" data-action="edit-targets" data-ex="${item.exercise_id}">Edit</button>`
+          }
         </div>`}
       </article>`;
       })
@@ -2128,8 +2132,9 @@ function planCardHtml(p) {
 }
 
 /** The Sets, Reps, RPE and Rest inputs for an exercise's targets, as in the
- * plan editor; `attrs` marks each input (data-f names its field). */
-function targetFieldsHtml(it, attrs = "") {
+ * plan editor; `attrs` marks each input (data-f names its field), and
+ * `rest` false leaves out Rest. */
+function targetFieldsHtml(it, attrs = "", rest = true) {
   return `<div class="row" style="margin-top:10px">
         <div class="field"><label>Sets</label>
           <input type="number" inputmode="numeric" min="1" ${attrs} data-f="target_sets" value="${it.target_sets}"></div>
@@ -2139,8 +2144,8 @@ function targetFieldsHtml(it, attrs = "") {
       <div class="row" style="margin-top:8px">
         <div class="field"><label>RPE</label>
           <input type="number" inputmode="decimal" step="0.5" min="1" max="10" ${attrs} data-f="target_rpe" value="${it.target_rpe ?? ""}"></div>
-        <div class="field"><label>Rest (s)</label>
-          <input type="number" inputmode="numeric" min="0" ${attrs} data-f="rest_seconds" value="${it.rest_seconds}"></div>
+        ${rest ? `<div class="field"><label>Rest (s)</label>
+          <input type="number" inputmode="numeric" min="0" ${attrs} data-f="rest_seconds" value="${it.rest_seconds}"></div>` : '<div class="field"></div>'}
       </div>`;
 }
 
@@ -2884,6 +2889,23 @@ const actions = {
     });
   },
 
+  // Before its first set, an exercise's sets, reps and RPE can be changed
+  // for this workout (the plan stays as it is).
+  "edit-targets"(el) {
+    const id = Number(el.dataset.ex);
+    const item = state.session.items.find((it) => it.exercise_id === id);
+    if (!item) return;
+    state.swap = { from: id, to: id, oldName: item.name, newName: item.name, edit: true };
+    openSheet(
+      `Edit ${item.name}`,
+      `<div class="stack">
+        <p class="muted">For this workout only.</p>
+        <div id="swap-targets">${targetFieldsHtml(item, "", false)}</div>
+      </div>`,
+      '<button class="btn good" data-action="swap-confirm">Save</button>',
+    );
+  },
+
   async "swap-confirm"() {
     const swap = state.swap;
     if (!swap) return closeSheet();
@@ -2900,14 +2922,16 @@ const actions = {
       return toast(err.message);
     }
     state.swap = null;
-    delete state.retype[swap.from];
-    delete state.warmBox[swap.from];
+    if (!swap.edit) {
+      delete state.retype[swap.from];
+      delete state.warmBox[swap.from];
+    }
     closeSheet();
     markExercise(swap.to, (f, id) => {
       f.done = without(without(f.done, swap.from), id);
       f.open = without(without(f.open, swap.from), id);
     });
-    toast(`${swap.oldName} swapped for ${swap.newName}`);
+    toast(swap.edit ? `${swap.newName} updated` : `${swap.oldName} swapped for ${swap.newName}`);
   },
 
   "toggle-exercise"(el) {
