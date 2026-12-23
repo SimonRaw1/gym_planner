@@ -1815,9 +1815,15 @@ function renderActiveSession() {
             : prev
               ? fmtWeight(prev.weight)
               : "";
+        // Reps follow the last working set logged today, so a set done short
+        // of the plan's reps (8 where it says 12) carries on to the next;
+        // before any working set, the plan's reps.
+        const lastWork = [...sets].reverse().find((x) => !x.warmup);
         const fillReps = again
           ? again.reps
-          : item.target_reps || (last ? last.reps : prev ? prev.reps : "");
+          : lastWork
+            ? lastWork.reps
+            : item.target_reps || (last ? last.reps : prev ? prev.reps : "");
         const fillRpe = again ? (again.rpe ?? "") : (last?.rpe ?? item.target_rpe ?? prev?.rpe ?? "");
 
         return `
